@@ -5,6 +5,7 @@ import {
   internalCmsLink,
   resolveInternalUrl,
 } from "../utils";
+import { noteUpstreamFailure } from "../../cache/memoryCache";
 
 const LOGIN_MUTATION = `
   mutation Login($identifier: String!, $password: String!, $provider: String!) {
@@ -135,6 +136,7 @@ export const requestStrapiAsService = async <T = any>(
   } catch (error) {
     const partialData = extractPartialGraphqlData(error);
     if (partialData) {
+      noteUpstreamFailure();
       console.warn(
         "[strapi.service] GraphQL returned partial data with errors, continuing with data payload.",
       );
@@ -149,6 +151,7 @@ export const requestStrapiAsService = async <T = any>(
     } catch (retryError) {
       const retryPartialData = extractPartialGraphqlData(retryError);
       if (retryPartialData) {
+        noteUpstreamFailure();
         console.warn(
           "[strapi.service] GraphQL returned partial data with errors after token refresh, continuing with data payload.",
         );

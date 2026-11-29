@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { timingSafeEqual } from "crypto";
 import { redisDel } from "../../cache/redisClient";
+import { memExpire } from "../../cache/memoryCache";
 
 // On-demand ISR. Called by the `competitors` service when new external reviews arrive, by the
 // editorial scripts after an article is published/refreshed, and by the deploy checks.
@@ -36,9 +37,13 @@ const isAllowed = (p: string) =>
   P2P_MAKER_RE.test(p) ||
   P2P_EDIT_RE.test(p);
 
-// Article pages read Strapi through the Redis SWR cache (cache/loadX.ts: `article_<code>_ru`,
-// `articleCodes`, `articles`), so ISR alone would re-render stale data. Drop those keys first.
+// Pages read Strapi through the SWR cache of cache/loadX.ts (Redis, or process memory when Redis is off):
+// `article_<code>_ru`, `articleCodes`, `articles`, `exchanger_<slug>`, …, so ISR alone would re-render stale
+// data. Drop those keys first (in memory they are marked expired: the next read fetches before it answers).
 const cacheKeysFor = (p: string): string[] => {
+  // New reviews (competitors sync), a new or edited exchanger record: the page must read the record again.
+  if (EXCHANGER_RE.test(p)) return [`exchanger_${p.slice("/exchangers/".length)}`];
+  if (DIRECTION_RE.test(p)) return [`custom_dir_text_${p.slice(1)}`];
   const m = p.match(ARTICLE_RE);
   if (m) return [`article_${m[1].toLowerCase()}_${LOCALE}`, "articleCodes"];
   if (p === ARTICLES_LIST) return ["articles", "articleCodes"];
@@ -65,7 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   const keys = Array.from(new Set(allowed.flatMap(cacheKeysFor)));
-  const purged = keys.length ? await redisDel(...keys) : 0;
+  const purged = keys.length ? (await redisDel(...keys)) + memExpire(...keys) : 0;
 
   const results: Record<string, "ok" | "error"> = {};
   for (const path of allowed) {

@@ -27,6 +27,7 @@ import {
   TTL,
 } from "../../cache/loadX";
 import { addHeadersToSearchIndex, addPathsToSitemap } from "../../cache/cache";
+import { upstreamFailureCount } from "../../cache/memoryCache";
 import { maskReviewList } from "../../services/maskIP";
 import { initParserFetcher } from "../../services/fetchers";
 import { IExternalReviews, loadExternalReviews } from "../../services/competitors";
@@ -121,11 +122,18 @@ export async function getStaticProps(ctx: { params: { slug: string }; locale?: s
       internalCms: process.env.INTERNAL_CMS_URL,
     });
 
+    const failuresBefore = upstreamFailureCount();
     const [exchanger, articleCodes, pms] = await Promise.all([
       loadExchanger(slug),
       loadArticleCodes(),
       loadPms(),
     ]);
+
+    // The loaders answer `null` when Strapi times out. «No record» during an upstream failure is not a 404:
+    // throw, so ISR keeps the last good page (2026-11-29: 104 lookups without an answer in three minutes).
+    if (!exchanger && upstreamFailureCount() !== failuresBefore) {
+      throw new Error(`exchanger lookup failed upstream (${slug}), keeping the last good page`);
+    }
 
     if (!exchanger) {
       console.warn("[diag:exchangers.getStaticProps.notFound]", {
@@ -232,20 +240,15 @@ export async function getStaticProps(ctx: { params: { slug: string }; locale?: s
       revalidate: TTL.slow,
     };
   } catch (error) {
-    console.error("🚨 getStaticProps error:", error);
-
-    return {
-      props: {
-        exchanger: null,
-        seo: nullSeo,
-        uptime: null,
-        externalReviews: null,
-        initialReviews: [],
-        reviewsTotal: 0,
-        reviewCounts: null,
-      },
-      revalidate: TTL.slow,
-    };
+    // Never cache an empty shell (it used to stay for an hour as a 200 page without the exchanger): a thrown
+    // error makes ISR keep the last good HTML and retry on the next request; a page that was never generated
+    // answers 500 until the upstream is back.
+    console.error(
+      "[getStaticProps] exchanger failed:",
+      params?.slug,
+      (error as Error)?.message || error,
+    );
+    throw error;
   }
 }
 

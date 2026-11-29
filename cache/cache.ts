@@ -1,6 +1,107 @@
 import { env } from "process";
 import { getArray, getItem, setArray } from "./redis";
-import { redisGet, redisSet } from "./redisClient";
+import { isRedisAvailable, redisGet, redisSet } from "./redisClient";
+import {
+  cloneValue,
+  memGet,
+  memInflight,
+  memSet,
+  memStats,
+  upstreamFailureCount,
+} from "./memoryCache";
+
+// After a failed background refresh the stale value is served for this long before the next attempt.
+const REFRESH_BACKOFF_MS = 30_000;
+
+// Redis is off (prod: USE_REDIS=false): the same stale-while-revalidate contract on a Map in this process.
+//   fresh entry    → answer from memory;
+//   stale entry    → answer from memory, refresh in the background (one request per key at a time);
+//   expired entry  → (/api/revalidate) fetch first, fall back to the old value when the fetch fails;
+//   no entry       → fetch; concurrent renders that need the same key share one request.
+// An answer is stored only when no upstream request failed while it was being fetched: the fetchers answer
+// `null` / partial data instead of throwing, and such an answer must not stay in memory for an hour.
+async function memoryCachedFetch<T>(
+  key: string,
+  ttlSeconds: number,
+  fetcher: () => Promise<T>,
+  accepted: (data: T, prev: T | null) => boolean
+): Promise<T> {
+  const stats = memStats();
+  const inflight = memInflight();
+
+  const load = (prev: T | null): Promise<T> => {
+    const running = inflight.get(key) as Promise<T> | undefined;
+    if (running) {
+      stats.joined += 1;
+      return running;
+    }
+    const failuresBefore = upstreamFailureCount();
+    const request = Promise.resolve()
+      .then(fetcher)
+      .then((data) => {
+        if (upstreamFailureCount() === failuresBefore && accepted(data, prev)) {
+          memSet(key, data);
+        } else {
+          stats.notStored += 1;
+        }
+        return data;
+      })
+      .finally(() => {
+        inflight.delete(key);
+      });
+    inflight.set(key, request);
+    return request;
+  };
+
+  const entry = memGet(key);
+  if (!entry) {
+    stats.misses += 1;
+    return cloneValue(await load(null));
+  }
+
+  const prev = entry.data as T;
+  // `memSet` replaces the entry object, so the same object after a load means nothing new was stored.
+  const refreshed = () => memGet(key) !== entry;
+
+  if (entry.expired) {
+    try {
+      await load(prev);
+    } catch (err) {
+      console.error(`refresh on demand failed for key "${key}":`, (err as Error)?.message || err);
+    }
+    const now = memGet(key);
+    if (now && now !== entry) {
+      stats.refreshOk += 1;
+      return cloneValue(now.data as T);
+    }
+    // Upstream is failing: keep the old value, go back to background refreshes.
+    stats.refreshFailed += 1;
+    entry.expired = false;
+    entry.updatedAt = 0;
+    entry.retryAt = Date.now() + REFRESH_BACKOFF_MS;
+    return cloneValue(prev);
+  }
+
+  const isStale = ttlSeconds > 0 && Date.now() - entry.updatedAt > ttlSeconds * 1000;
+  if (!isStale) {
+    stats.hits += 1;
+    return cloneValue(prev);
+  }
+
+  stats.staleHits += 1;
+  const mayRetry = !entry.retryAt || Date.now() >= entry.retryAt;
+  if (mayRetry && !inflight.has(key)) {
+    const failed = (err?: unknown) => {
+      stats.refreshFailed += 1;
+      entry.retryAt = Date.now() + REFRESH_BACKOFF_MS;
+      if (err) console.error(`SWR refresh failed for key "${key}":`, (err as Error)?.message || err);
+    };
+    load(prev)
+      .then(() => (refreshed() ? void (stats.refreshOk += 1) : failed()))
+      .catch(failed);
+  }
+  return cloneValue(prev);
+}
 
 export type CachedFetchOptions<T> = {
   /** Return false to keep the previous cached value instead of storing `data`
@@ -22,6 +123,10 @@ export async function cachedFetch<T>(
     }
     return true;
   };
+  if (!isRedisAvailable() && env.NODE_ENV !== "development") {
+    return memoryCachedFetch(key, ttlSeconds, fetcher, accepted);
+  }
+
   let cached: { data: T; updatedAt: number } | null = null;
 
   cached = await redisGet<{ data: T; updatedAt: number }>(key);

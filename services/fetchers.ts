@@ -1,6 +1,7 @@
 import axios from "axios";
 import { GraphQLClient } from "graphql-request";
 import normalize from "./normalizer";
+import { noteUpstreamFailure } from "../cache/memoryCache";
 import {
   cmsLinkDEV,
   cmsLinkPROD,
@@ -74,6 +75,8 @@ export const initCMSFetcher = () => {
       return unwrap(normalize(data));
     } catch (e) {
       const partialData = extractPartialGraphqlData(e);
+      // Tell the in-process cache that this answer is not the real data (see cache/memoryCache.ts).
+      noteUpstreamFailure();
       if (partialData) {
         console.warn("CMS FETCHER partial GraphQL data received with errors:", {
           url,
@@ -107,6 +110,7 @@ export const initParserFetcher = () => {
       const { data } = await retry(() => axios.get(fullUrl));
       return data;
     } catch (e) {
+      noteUpstreamFailure();
       console.error("PARSER FETCHER ERROR after 3 retries:", {
         url: fullUrl,
         env,
