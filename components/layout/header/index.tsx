@@ -36,7 +36,13 @@ const Header = () => {
       boxShadow="lg"
     >
       <Nav />
-      <HStack w={{ base: "100%", md: "888px" }} justifyContent="space-between">
+      {/* Phones: no gap after the logo (its text has an 8px margin already), the pixels go to the
+          city name. */}
+      <HStack
+        w={{ base: "100%", md: "888px" }}
+        justifyContent="space-between"
+        spacing={{ base: 0, sm: 2 }}
+      >
         <Logo />
 
         {/* minW=0: on a 375px phone a long city name must shrink (ellipsis) instead of pushing the

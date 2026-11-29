@@ -127,7 +127,9 @@ const MainPageContent = ({
         fontSize={{ base: "xl", lg: "4xl" }}
         as="h2"
         mb="0"
-        ml="8"
+        // Phones: the box is 100% wide, so a left margin pushed it 16px past the right edge and the
+        // subtitle lost its last letters.
+        ml={{ base: 0, lg: 8 }}
         title={t("Репутация и доверие", "Reputation and trust")}
         subtitle={t(
           "Свежие отзывы с p2pie, BestChange, KursExpert и других мониторингов",

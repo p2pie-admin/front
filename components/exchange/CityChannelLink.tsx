@@ -19,7 +19,12 @@ const CityChannelLink = ({
   return (
     // ResponsiveText is nowrap by default: this line is ~410px, wider than a phone, and it used to
     // stretch the whole page column past the viewport on city pages.
-    <ResponsiveText size="sm" mt="3" whiteSpace="normal">
+    <ResponsiveText
+      size="sm"
+      mt="3"
+      mb={{ base: 3, lg: 0 }}
+      whiteSpace="normal"
+    >
       <ChakraLink
         href={`https://t.me/${channel}`}
         isExternal

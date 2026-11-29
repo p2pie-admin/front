@@ -48,7 +48,13 @@ const CitySelector = ({ forceVisible }: { forceVisible?: boolean }) => {
         mx={{ base: 0, sm: 2 }}
         maxW="100%"
         iconSpacing={{ base: 1, sm: 2 }}
-        leftIcon={<FaMapMarkerAlt size="1.2rem" />}
+        leftIcon={
+          <Box
+            as={FaMapMarkerAlt}
+            boxSize={{ base: "1rem", sm: "1.2rem" }}
+            flexShrink={0}
+          />
+        }
         rightIcon={
           // Phones: no dropdown arrow, the width goes to the city name.
           <Box as="span" display={{ base: "none", sm: "inline-flex" }}>
