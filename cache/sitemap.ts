@@ -131,9 +131,9 @@ const collectDirectionEntries = async (): Promise<SitemapEntry[]> => {
 // `/dirs` counts the offers of a direction over all cities, but a cash direction page without a city in the
 // URL shows (and counts for its noindex rule) the offers of the default city only. 2026-11-25: 129 sitemap
 // URLs rendered `noindex` because of that (`…-to-cash-eur`, `…-to-cash-usd` with 0–2 offers in Moscow).
-// `non_empty_cities` counts raw rates, the page counts cleaned ones (seen 0–2 fewer), so a count close to the
-// threshold is checked with the very request and filter the page uses.
-const CASH_RECHECK_MARGIN = 2;
+// `non_empty_cities` counts raw rates and the page counts cleaned ones (0–2 fewer), so the raw count only
+// rules directions out; whatever passes it is counted with the very request and filter the page uses
+// (about 50 directions, one request at a time).
 const isCashSlug = (slug: string) =>
   slug.startsWith("cash-") || slug.includes("-cash-");
 
@@ -147,22 +147,21 @@ const dropThinCashSlugs = async (
   if (!cityCounts) return Object.keys(slugToCodes);
 
   const listed: string[] = [];
+  let serverFailed = false;
   for (const [slug, dir] of Object.entries(slugToCodes)) {
     if (!isCashSlug(slug)) {
       listed.push(slug);
       continue;
     }
-    const rough = Number(cityCounts[dir] ?? 0);
-    if (rough < SSR_NOINDEX_BELOW) continue;
-    if (rough >= SSR_NOINDEX_BELOW + CASH_RECHECK_MARGIN) {
-      listed.push(slug);
-      continue;
-    }
-    const exact = prepareSsrRates(
-      await parserFetcher(ssrRatesPath(dir, SSR_DEFAULT_CASH_CITY)),
-      SSR_DEFAULT_CASH_CITY,
-    );
-    // A failed request says nothing about the direction: keep it.
+    if (Number(cityCounts[dir] ?? 0) < SSR_NOINDEX_BELOW) continue;
+    // A failed request says nothing about the direction: keep it, and do not ask a dead server 50 times.
+    const exact = serverFailed
+      ? null
+      : prepareSsrRates(
+          await parserFetcher(ssrRatesPath(dir, SSR_DEFAULT_CASH_CITY)),
+          SSR_DEFAULT_CASH_CITY,
+        );
+    if (!exact) serverFailed = true;
     if (!exact || exact.length >= SSR_NOINDEX_BELOW) listed.push(slug);
   }
   return listed;
