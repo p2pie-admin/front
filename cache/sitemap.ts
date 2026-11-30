@@ -10,7 +10,12 @@ import {
 import { initCMSFetcher, initParserFetcher } from "../services/fetchers";
 import { loadAllP2PMakers } from "./loadX";
 import { exchangerNameToSlug } from "../components/exchangers/helper";
-import { SSR_NOINDEX_BELOW } from "../components/exchange/ssrRates";
+import {
+  prepareSsrRates,
+  ssrRatesPath,
+  SSR_DEFAULT_CASH_CITY,
+  SSR_NOINDEX_BELOW,
+} from "../components/exchange/ssrRates";
 import { IMassDirTextId } from "../types/mass";
 import { ParserCityDirections } from "../types/map";
 
@@ -112,10 +117,55 @@ const collectDirectionEntries = async (): Promise<SitemapEntry[]> => {
     .map(([dir]) => dir);
   const slugToCodes = getSlugToCodes(liveDirs, pms);
   const citySlugs = getCitySlugs(slugToCodes, cityDirections);
+  const plainSlugs = await dropThinCashSlugs(
+    slugToCodes,
+    cityDirections,
+    parserFetcher,
+  );
 
-  return [...Object.keys(slugToCodes), ...citySlugs].map((slug) => ({
+  return [...plainSlugs, ...citySlugs].map((slug) => ({
     loc: `/${slug}`,
   }));
+};
+
+// `/dirs` counts the offers of a direction over all cities, but a cash direction page without a city in the
+// URL shows (and counts for its noindex rule) the offers of the default city only. 2026-11-25: 129 sitemap
+// URLs rendered `noindex` because of that (`…-to-cash-eur`, `…-to-cash-usd` with 0–2 offers in Moscow).
+// `non_empty_cities` counts raw rates, the page counts cleaned ones (seen 0–2 fewer), so a count close to the
+// threshold is checked with the very request and filter the page uses.
+const CASH_RECHECK_MARGIN = 2;
+const isCashSlug = (slug: string) =>
+  slug.startsWith("cash-") || slug.includes("-cash-");
+
+const dropThinCashSlugs = async (
+  slugToCodes: Record<string, string>,
+  cityDirections: ParserCityDirections | null,
+  parserFetcher: (slug: string) => Promise<unknown>,
+): Promise<string[]> => {
+  const cityCounts = cityDirections?.[SSR_DEFAULT_CASH_CITY];
+  // No city data (server answered null): keep the list as it is rather than drop every cash direction.
+  if (!cityCounts) return Object.keys(slugToCodes);
+
+  const listed: string[] = [];
+  for (const [slug, dir] of Object.entries(slugToCodes)) {
+    if (!isCashSlug(slug)) {
+      listed.push(slug);
+      continue;
+    }
+    const rough = Number(cityCounts[dir] ?? 0);
+    if (rough < SSR_NOINDEX_BELOW) continue;
+    if (rough >= SSR_NOINDEX_BELOW + CASH_RECHECK_MARGIN) {
+      listed.push(slug);
+      continue;
+    }
+    const exact = prepareSsrRates(
+      await parserFetcher(ssrRatesPath(dir, SSR_DEFAULT_CASH_CITY)),
+      SSR_DEFAULT_CASH_CITY,
+    );
+    // A failed request says nothing about the direction: keep it.
+    if (!exact || exact.length >= SSR_NOINDEX_BELOW) listed.push(slug);
+  }
+  return listed;
 };
 
 const collectMassEntries = async (): Promise<SitemapEntry[]> => {

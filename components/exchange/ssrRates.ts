@@ -8,6 +8,12 @@ import { intlLocale, Locale } from "../../services/i18n";
 export const SSR_RATES_LIMIT = 40;
 // Directions with fewer live offers than this are thin pages: noindex them.
 export const SSR_NOINDEX_BELOW = 3;
+// A cash direction without a city in the URL shows the offers of this city (pages/[exchange].tsx),
+// so the sitemap has to count the same city (cache/sitemap.ts).
+export const SSR_DEFAULT_CASH_CITY = "moscow";
+// Server request that returns the offers a direction page renders.
+export const ssrRatesPath = (dir: string, cityName: string) =>
+  `dir=${dir}/all/${cityName.toLowerCase()}`;
 
 export type ISsrRate = Pick<
   IRate,

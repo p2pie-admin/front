@@ -35,6 +35,8 @@ import {
   ISsrRate,
   prepareDirHistory,
   prepareSsrRates,
+  ssrRatesPath,
+  SSR_DEFAULT_CASH_CITY,
   SSR_NOINDEX_BELOW,
   SSR_RATES_LIMIT,
 } from "../components/exchange/ssrRates";
@@ -85,10 +87,10 @@ const loadSsrRates = async ({
   isCash: boolean;
   city: ICity | null;
 }) => {
-  const cityName = isCash ? city?.en_name || "moscow" : "";
+  const cityName = isCash ? city?.en_name || SSR_DEFAULT_CASH_CITY : "";
   const parserFetcher = initParserFetcher();
   const [raw, rawHistory] = await Promise.all([
-    parserFetcher(`dir=${dir}/all/${cityName.toLowerCase()}`),
+    parserFetcher(ssrRatesPath(dir, cityName)),
     parserFetcher(`history/dir=${dir}?days=${HISTORY_DAYS}`),
   ]);
   const all = prepareSsrRates(raw, cityName);
