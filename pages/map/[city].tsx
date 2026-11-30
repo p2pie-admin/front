@@ -13,6 +13,7 @@ import {
 import { initCMSFetcher, initParserFetcher } from "../../services/fetchers";
 import { exchangersMapQuery, TextBoxQuery } from "../../services/queries";
 import { getCodesToSlug } from "../../cache/helper";
+import { upstreamFailureCount } from "../../cache/memoryCache";
 import { ICity } from "../../types/exchange";
 import { IExchanger } from "../../types/exchanger";
 import { ISEO } from "../../types/general";
@@ -130,6 +131,10 @@ export const getStaticProps: GetStaticProps = async (ctx) => {
 
   const parserFetcher = initParserFetcher();
 
+  // The loaders and fetchers answer `null` instead of throwing when Strapi / the server time out.
+  const failuresBefore = upstreamFailureCount();
+  const upstreamFailed = () => upstreamFailureCount() !== failuresBefore;
+
   const [cities, cityDirectionsData, pms, allPossibleDirs] = await Promise.all([
     loadCities(),
     parserFetcher("non_empty_cities") as Promise<ParserCityDirections | null>,
@@ -157,6 +162,12 @@ export const getStaticProps: GetStaticProps = async (ctx) => {
     cities?.find((city) => toLower(city.en_name) === requestedSlug) ||
     defaultCity;
 
+  // Any slug falls back to the default city, so «no city» means the city list did not load: not a 404.
+  // Throw, so ISR keeps the last good page (same guard as pages/exchangers/[slug]).
+  if (!currentCity && (upstreamFailed() || !Array.isArray(cities) || !cities.length)) {
+    throw new Error(`map city list failed upstream (${requestedSlug}), keeping the last good page`);
+  }
+
   if (!currentCity) {
     console.warn("[diag:map.getStaticProps.notFound.no-city]", {
       requestedSlug,
@@ -178,6 +189,11 @@ export const getStaticProps: GetStaticProps = async (ctx) => {
       key: citySlug,
     }),
   ]);
+
+  // A page built without the office list or without the city directions would be cached for an hour.
+  if (upstreamFailed() && (!exchangersResponse || !cityDirectionsData)) {
+    throw new Error(`map data failed upstream (${citySlug}), keeping the last good page`);
+  }
 
   const exchangerList: IExchanger[] = Array.isArray(exchangersResponse)
     ? exchangersResponse

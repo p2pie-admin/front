@@ -2,8 +2,8 @@
 import { Center } from "@chakra-ui/react";
 import MakerPage from "../../components/p2p/maker";
 import Loader from "../../components/shared/Loader";
-import { nullSeo } from "../../components/shared/UniversalSeo";
 import { addHeadersToSearchIndex, addPathsToSitemap } from "../../cache/cache";
+import { upstreamFailureCount } from "../../cache/memoryCache";
 import {
   loadAllP2PMakers,
   loadFAQbyCategoryCode,
@@ -91,6 +91,7 @@ export async function getStaticProps(ctx: { params: { slug: string }; locale?: s
   const locale = localeOf(ctx);
   try {
     const { slug } = params;
+    const failuresBefore = upstreamFailureCount();
     const [maker, pms, faqCategory, makerTopParameters, offerTopParameters] =
       await Promise.all([
         loadP2PMaker(slug),
@@ -99,6 +100,12 @@ export async function getStaticProps(ctx: { params: { slug: string }; locale?: s
         loadP2PTopParameters("p2p_maker"),
         loadP2PTopParameters("p2p_offer"),
       ]);
+
+    // The loader answers `null` when Strapi times out. «No maker» during an upstream failure is not a 404:
+    // throw, so ISR keeps the last good page (same guard as pages/exchangers/[slug]).
+    if (!maker && upstreamFailureCount() !== failuresBefore) {
+      throw new Error(`maker lookup failed upstream (${slug}), keeping the last good page`);
+    }
 
     if (!maker) {
       console.log(`❌ P2P maker failed to load: ${slug}`);
@@ -198,18 +205,10 @@ export async function getStaticProps(ctx: { params: { slug: string }; locale?: s
       revalidate: TTL.fast,
     };
   } catch (error) {
-    console.error("🚨 getStaticProps error:", error);
-
-    return {
-      props: {
-        maker: null,
-        seo: nullSeo,
-        pms: null,
-        faqCategory: null,
-        mapCity: null,
-      },
-      revalidate: TTL.slow,
-    };
+    // Never cache an empty shell (it used to stay for an hour as a 200 page with a spinner instead of the maker):
+    // a thrown error makes ISR keep the last good page, and a page that was never generated answers 500.
+    console.error("🚨 [getStaticProps] p2p maker failed:", params?.slug, error);
+    throw error;
   }
 }
 
