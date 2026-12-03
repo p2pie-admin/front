@@ -3,6 +3,7 @@ import { getArray, getItem, setArray } from "./redis";
 import { isRedisAvailable, redisGet, redisSet } from "./redisClient";
 import {
   cloneValue,
+  memDelete,
   memGet,
   memInflight,
   memSet,
@@ -20,11 +21,15 @@ const REFRESH_BACKOFF_MS = 30_000;
 //   no entry       → fetch; concurrent renders that need the same key share one request.
 // An answer is stored only when no upstream request failed while it was being fetched: the fetchers answer
 // `null` / partial data instead of throwing, and such an answer must not stay in memory for an hour.
+// `null` itself is never stored. For a per-record key (`goneOnNull`) a `null` that arrived while nothing upstream
+// failed means the record is gone (exchanger moved to draft, maker or article removed): the cached copy is
+// dropped, otherwise an unlisted exchanger kept its page until the next front restart (2026-12-03).
 async function memoryCachedFetch<T>(
   key: string,
   ttlSeconds: number,
   fetcher: () => Promise<T>,
-  accepted: (data: T, prev: T | null) => boolean
+  accepted: (data: T, prev: T | null) => boolean,
+  goneOnNull = false
 ): Promise<T> {
   const stats = memStats();
   const inflight = memInflight();
@@ -39,10 +44,12 @@ async function memoryCachedFetch<T>(
     const request = Promise.resolve()
       .then(fetcher)
       .then((data) => {
-        if (upstreamFailureCount() === failuresBefore && accepted(data, prev)) {
+        const clean = upstreamFailureCount() === failuresBefore;
+        if (clean && accepted(data, prev)) {
           memSet(key, data);
         } else {
           stats.notStored += 1;
+          if (clean && goneOnNull && (data === null || data === undefined)) memDelete(key);
         }
         return data;
       })
@@ -64,8 +71,9 @@ async function memoryCachedFetch<T>(
   const refreshed = () => memGet(key) !== entry;
 
   if (entry.expired) {
+    let fresh: T | null = null;
     try {
-      await load(prev);
+      fresh = await load(prev);
     } catch (err) {
       console.error(`refresh on demand failed for key "${key}":`, (err as Error)?.message || err);
     }
@@ -73,6 +81,11 @@ async function memoryCachedFetch<T>(
     if (now && now !== entry) {
       stats.refreshOk += 1;
       return cloneValue(now.data as T);
+    }
+    if (!now) {
+      // The entry was dropped by this refresh: the upstream answered «no such record».
+      stats.refreshOk += 1;
+      return fresh as T;
     }
     // Upstream is failing: keep the old value, go back to background refreshes.
     stats.refreshFailed += 1;
@@ -107,6 +120,9 @@ export type CachedFetchOptions<T> = {
   /** Return false to keep the previous cached value instead of storing `data`
    * (e.g. a list that suddenly shrank while the upstream was reloading). */
   accept?: (data: T, prev: T | null) => boolean;
+  /** Per-record keys: a `null` answer with no upstream failure means the record no longer exists, so the
+   * cached copy is removed instead of being served until the process restarts. */
+  goneOnNull?: boolean;
 };
 
 export async function cachedFetch<T>(
@@ -124,7 +140,7 @@ export async function cachedFetch<T>(
     return true;
   };
   if (!isRedisAvailable() && env.NODE_ENV !== "development") {
-    return memoryCachedFetch(key, ttlSeconds, fetcher, accepted);
+    return memoryCachedFetch(key, ttlSeconds, fetcher, accepted, options.goneOnNull === true);
   }
 
   let cached: { data: T; updatedAt: number } | null = null;

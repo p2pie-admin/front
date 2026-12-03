@@ -25,6 +25,8 @@ type MemStats = {
   refreshFailed: number;
   notStored: number;
   evicted: number;
+  /** Entries removed because the upstream cleanly answered «no such record» (see `goneOnNull`). */
+  gone: number;
   since: number;
 };
 
@@ -54,6 +56,7 @@ const state = (): MemState => {
         refreshFailed: 0,
         notStored: 0,
         evicted: 0,
+        gone: 0,
         since: Date.now(),
       },
     } as MemState;
@@ -91,6 +94,14 @@ export const memSet = (key: string, data: unknown) => {
     for (const [k] of victims) store.delete(k);
     stats.evicted += victims.length;
   }
+};
+
+/** The record is gone upstream (unlisted, deleted): forget the copy, the next read is a miss. */
+export const memDelete = (key: string): boolean => {
+  const { store, stats } = state();
+  const had = store.delete(key);
+  if (had) stats.gone = (stats.gone || 0) + 1;
+  return had;
 };
 
 /** On-demand invalidation: keeps the value as a fallback, the next read fetches before it answers. */

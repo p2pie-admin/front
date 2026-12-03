@@ -191,7 +191,7 @@ export const loadArticle = (code: string) =>
   cachedFetch(`article_${code.toLowerCase()}_${locale}`, TTL.slow, async () => {
     const res = await cmsFetcher(articleQuery, { code, locale });
     return (res?.[0] || null) as IArticle | null;
-  });
+  }, { goneOnNull: true });
 
 export const loadPossibleDirs = () =>
   cachedFetch(
@@ -266,7 +266,7 @@ export const loadExchanger = (slug: string) =>
       });
     }
     return exchanger;
-  });
+  }, { goneOnNull: true });
 
 // Brand URLs that have no record of their own. People search «exway обменник» and land on /exchangers/exway, while
 // the record is named after the domain (`exway-io`); GSC showed 515 impressions for that 404 (2026-11). Resolves a
@@ -371,7 +371,7 @@ export const loadCustomDirText = (slug: string) =>
   cachedFetch(`custom_dir_text_${slug}`, TTL.instant, async () => {
     const res = await cmsFetcher(TextBoxQuery, { locale, key: slug });
     return res?.[0] as IDirText;
-  });
+  }, { goneOnNull: true });
 
 // FAQ entities carry en_* fields; the loader puts the right language into the usual fields
 // (question/response/description), falling back to Russian when the English text is empty.
@@ -537,7 +537,7 @@ export const loadP2PMaker = (slug: string) =>
     const res = await fetchCMSWithServiceFallback(p2pMakerQuery, { slug });
     if (Array.isArray(res)) return (res[0] as IMaker) || null;
     return (res as IMaker) || null;
-  });
+  }, { goneOnNull: true });
 
 export const loadAllP2PMakers = () =>
   cachedFetch(`p2p_makers_v4`, TTL.fast, async () => {
